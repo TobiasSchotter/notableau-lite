@@ -1,0 +1,27 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+.pytest_cache/
+.ruff_cache/
+dist/
+build/
+
+# Secrets & local env
+.env
+.env.*
+!.env.example
+*.key
+keys.txt
+
+# Runtime data
+data/
+*.duckdb
+*.duckdb.wal
+*.db
+*.db-wal
+*.db-shm
+
+.DS_Store
+.vscode/
+.idea/

@@ -1,0 +1,541 @@
+<!DOCTYPE html>
+<html lang="en" class="h-full">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>notableau-lite — Chat-to-SQL-to-Chart</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.plot.ly/plotly-2.35.2.min.js"></script>
+  <script>
+    tailwind.config = { darkMode: 'class' };
+    if (localStorage.getItem('nt_theme') !== 'light') {
+      document.documentElement.classList.add('dark');
+    }
+  </script>
+</head>
+<body class="h-full bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100 antialiased overflow-hidden">
+  <div class="h-full flex flex-col">
+    <!-- Top Bar -->
+    <header class="h-14 shrink-0 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-4 flex items-center justify-between gap-4">
+      <div class="flex items-center gap-3">
+        <span class="text-lg font-extrabold tracking-tight bg-gradient-to-r from-blue-500 to-emerald-500 bg-clip-text text-transparent">
+          notableau-lite
+        </span>
+        <span class="text-xs px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-500 font-mono">
+          DuckDB · {{ llm_model }}
+        </span>
+        {% if not llm_configured %}
+        <span class="text-xs px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-600 dark:text-amber-300 font-medium">
+          Demo mode (no LLM key yet)
+        </span>
+        {% endif %}
+      </div>
+      <div class="flex items-center gap-2">
+        <button onclick="newSession()" class="px-3 py-1.5 text-xs font-semibold rounded-lg bg-blue-600 hover:bg-blue-700 text-white cursor-pointer">
+          + New Chat
+        </button>
+        <button onclick="toggleTheme()" class="px-2.5 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer" title="Toggle theme">
+          ◐
+        </button>
+      </div>
+    </header>
+
+    <!-- Main Split Pane -->
+    <div class="flex-1 min-h-0 flex">
+      <!-- Left Sidebar: Datasets + Sessions -->
+      <aside class="w-80 shrink-0 border-r border-slate-200 dark:border-slate-800 bg-white/70 dark:bg-slate-900/60 flex flex-col min-h-0">
+        <!-- Upload & Samples -->
+        <div class="p-3.5 border-b border-slate-200 dark:border-slate-800 space-y-2.5">
+          <div class="flex items-center justify-between">
+            <h2 class="text-xs font-bold uppercase tracking-wider text-slate-500">Datasets</h2>
+            <button onclick="openPasteModal()" class="text-xs text-blue-500 hover:underline cursor-pointer">+ Paste CSV</button>
+          </div>
+
+          <label
+            id="dropzone"
+            class="block p-3 rounded-xl border-2 border-dashed border-slate-300 dark:border-slate-700 hover:border-blue-500 text-center cursor-pointer transition"
+          >
+            <input id="file-input" type="file" class="hidden" accept=".csv,.tsv,.txt,.xlsx,.parquet,.json,.ndjson,.jsonl" />
+            <div class="text-xs font-semibold">Drop CSV / XLSX / Parquet / JSON</div>
+            <div class="text-[11px] text-slate-400 mt-0.5">or click to browse (max {{ max_upload_mb }} MB)</div>
+          </label>
+
+          <div class="flex gap-1.5">
+            <button onclick="loadSample('support_tickets')" class="flex-1 text-[11px] px-2 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 font-medium cursor-pointer">
+              + Sample: Tickets
+            </button>
+            <button onclick="loadSample('ecommerce')" class="flex-1 text-[11px] px-2 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 font-medium cursor-pointer">
+              + Sample: Bike Shop
+            </button>
+          </div>
+          <div id="upload-status" class="hidden text-xs px-2.5 py-1.5 rounded-lg"></div>
+        </div>
+
+        <!-- Tables Explorer -->
+        <div id="tables-list" class="flex-1 overflow-y-auto p-3 space-y-2"></div>
+
+        <!-- Sessions List -->
+        <div class="h-44 shrink-0 border-t border-slate-200 dark:border-slate-800 p-3 flex flex-col">
+          <h2 class="text-xs font-bold uppercase tracking-wider text-slate-500 mb-2">Recent Chats</h2>
+          <div id="sessions-list" class="flex-1 overflow-y-auto space-y-1 text-xs"></div>
+        </div>
+      </aside>
+
+      <!-- Right Main Canvas: Chat + Plotly Charts -->
+      <main class="flex-1 min-w-0 flex flex-col min-h-0">
+        <div id="chat-scroll" class="flex-1 overflow-y-auto p-5 space-y-5">
+          <div id="empty-state" class="max-w-2xl mx-auto py-12 text-center space-y-5">
+            <h1 class="text-2xl sm:text-3xl font-extrabold tracking-tight">Ask your data anything.</h1>
+            <p class="text-sm text-slate-500 dark:text-slate-400">
+              Upload any CSV, Excel, Parquet, or JSON table in the sidebar (or load a sample dataset), then ask in plain English for charts, trends, or breakdowns.
+            </p>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-left text-xs">
+              <button onclick="usePrompt(this.dataset.p)" data-p="Ticket counts per ticket source daily of the last 4 weeks as a stacked bar chart" class="p-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-blue-500 transition cursor-pointer">
+                <div class="font-semibold text-blue-500 mb-0.5">Daily stacked bar</div>
+                <div class="text-slate-600 dark:text-slate-300">Ticket counts per ticket source daily of the last 4 weeks</div>
+              </button>
+              <button onclick="usePrompt(this.dataset.p)" data-p="Average resolution hours and ticket volume by priority" class="p-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-blue-500 transition cursor-pointer">
+                <div class="font-semibold text-emerald-500 mb-0.5">Priority breakdown</div>
+                <div class="text-slate-600 dark:text-slate-300">Average resolution hours and ticket volume by priority</div>
+              </button>
+              <button onclick="usePrompt(this.dataset.p)" data-p="Total revenue in EUR by product_line and customer country (join orders and customers)" class="p-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-blue-500 transition cursor-pointer">
+                <div class="font-semibold text-violet-500 mb-0.5">Multi-table JOIN</div>
+                <div class="text-slate-600 dark:text-slate-300">Total revenue by product line and customer country</div>
+              </button>
+              <button onclick="usePrompt(this.dataset.p)" data-p="Weekly revenue trend by sales channel as a line chart" class="p-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-blue-500 transition cursor-pointer">
+                <div class="font-semibold text-amber-500 mb-0.5">Channel trend</div>
+                <div class="text-slate-600 dark:text-slate-300">Weekly revenue trend by sales channel as a line chart</div>
+              </button>
+            </div>
+          </div>
+          <div id="messages" class="max-w-4xl mx-auto space-y-5"></div>
+        </div>
+
+        <!-- Prompt Input Bar -->
+        <div class="shrink-0 border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5">
+          <form id="ask-form" class="max-w-4xl mx-auto flex gap-2.5 items-end">
+            <textarea
+              id="question-input"
+              rows="2"
+              placeholder="Ask a question... (e.g. 'ticket counts per ticket source daily of the last 4 weeks') — click any @table on the left to reference it"
+              class="flex-1 px-3.5 py-2.5 text-sm rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent focus:outline-none focus:ring-2 focus:ring-blue-500 resize-none"
+            ></textarea>
+            <button
+              id="send-btn"
+              type="submit"
+              class="px-5 py-2.5 h-11 rounded-xl font-semibold text-sm bg-blue-600 hover:bg-blue-700 disabled:bg-slate-400 text-white transition cursor-pointer"
+            >
+              Plot →
+            </button>
+          </form>
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <!-- Paste CSV Modal -->
+  <div id="paste-modal" class="hidden fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
+    <div class="w-full max-w-xl rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 space-y-3">
+      <div class="flex items-center justify-between">
+        <h3 class="font-bold">Paste CSV / TSV Data</h3>
+        <button onclick="closePasteModal()" class="text-slate-400 hover:text-slate-200 cursor-pointer">✕</button>
+      </div>
+      <input id="paste-name" placeholder="Table name (e.g. monthly_expenses)" class="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent" />
+      <input id="paste-desc" placeholder="Optional note for the AI (e.g. 'Amounts in EUR, categories are groceries/rent')" class="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent" />
+      <textarea id="paste-csv" rows="8" placeholder="date,category,amount_eur&#10;2026-12-01,groceries,64.20&#10;2026-12-02,coffee,4.50" class="w-full px-3 py-2 text-xs font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent"></textarea>
+      <div class="flex justify-end gap-2">
+        <button onclick="closePasteModal()" class="px-3.5 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 cursor-pointer">Cancel</button>
+        <button onclick="submitPasteCSV()" class="px-4 py-1.5 text-xs font-semibold rounded-lg bg-blue-600 text-white hover:bg-blue-700 cursor-pointer">Import Table</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Table Preview Modal -->
+  <div id="preview-modal" class="hidden fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
+    <div class="w-full max-w-4xl max-h-[82vh] flex flex-col rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5">
+      <div class="flex items-center justify-between mb-3">
+        <h3 id="preview-title" class="font-bold font-mono text-sm"></h3>
+        <button onclick="closePreviewModal()" class="text-slate-400 hover:text-slate-200 cursor-pointer">✕</button>
+      </div>
+      <div id="preview-body" class="flex-1 overflow-auto text-xs"></div>
+    </div>
+  </div>
+
+<script>
+  let currentSessionId = null;
+  let cachedTables = [];
+
+  function esc(s) {
+    const d = document.createElement('div');
+    d.textContent = s == null ? '' : String(s);
+    return d.innerHTML;
+  }
+
+  function isDark() {
+    return document.documentElement.classList.contains('dark');
+  }
+
+  function toggleTheme() {
+    const dark = document.documentElement.classList.toggle('dark');
+    localStorage.setItem('nt_theme', dark ? 'dark' : 'light');
+    if (currentSessionId) loadSessionMessages(currentSessionId);
+  }
+
+  function showUploadStatus(msg, isError = false) {
+    const el = document.getElementById('upload-status');
+    el.textContent = msg;
+    el.className = 'text-xs px-2.5 py-1.5 rounded-lg ' + (isError
+      ? 'bg-red-500/15 text-red-500'
+      : 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-300');
+    setTimeout(() => el.classList.add('hidden'), 4000);
+  }
+
+  function insertTableRef(name) {
+    const inp = document.getElementById('question-input');
+    const prefix = inp.value && !inp.value.endsWith(' ') ? ' ' : '';
+    inp.value += `${prefix}${name} `;
+    inp.focus();
+  }
+
+  function usePrompt(text) {
+    const inp = document.getElementById('question-input');
+    inp.value = text;
+    inp.focus();
+  }
+
+  // ---------------- Datasets ----------------
+
+  async function refreshTables() {
+    const res = await fetch('/api/tables');
+    cachedTables = await res.json();
+    const list = document.getElementById('tables-list');
+    if (!cachedTables.length) {
+      list.innerHTML = `<div class="text-xs text-slate-400 text-center py-6">No tables yet. Upload a file or click a Sample button above.</div>`;
+      return;
+    }
+    list.innerHTML = cachedTables.map(t => `
+      <div class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 space-y-1.5">
+        <div class="flex items-center justify-between gap-1">
+          <button onclick="insertTableRef('${esc(t.name)}')" title="Click to reference in prompt" class="font-mono text-xs font-bold text-blue-600 dark:text-blue-400 hover:underline truncate cursor-pointer">
+            @${esc(t.name)}
+          </button>
+          <span class="text-[10px] text-slate-400 shrink-0">${t.row_count.toLocaleString()} rows</span>
+        </div>
+        ${t.description ? `<p class="text-[11px] text-slate-500 leading-snug">${esc(t.description)}</p>` : ''}
+        <details class="text-[11px]">
+          <summary class="text-slate-500 cursor-pointer select-none">${t.columns.length} columns</summary>
+          <ul class="mt-1 space-y-0.5 pl-1 font-mono text-[10px] text-slate-500">
+            ${t.columns.map(c => `<li class="flex justify-between gap-2"><span>${esc(c.name)}</span><span class="text-slate-400">${esc(c.type)}</span></li>`).join('')}
+          </ul>
+        </details>
+        <div class="flex items-center gap-2 pt-1 text-[11px]">
+          <button onclick="previewTable('${esc(t.name)}')" class="text-slate-500 hover:text-blue-500 cursor-pointer">Preview</button>
+          <button onclick="editNote('${esc(t.name)}')" class="text-slate-500 hover:text-blue-500 cursor-pointer">Note</button>
+          <button onclick="deleteTable('${esc(t.name)}')" class="ml-auto text-slate-400 hover:text-red-500 cursor-pointer">Delete</button>
+        </div>
+      </div>
+    `).join('');
+  }
+
+  async function uploadFile(file) {
+    const fd = new FormData();
+    fd.append('file', file);
+    showUploadStatus(`Importing ${file.name}…`);
+    const res = await fetch('/api/tables/upload', { method: 'POST', body: fd });
+    const data = await res.json();
+    if (!res.ok) return showUploadStatus(data.detail || 'Upload failed', true);
+    showUploadStatus(`Loaded @${data.name} (${data.row_count.toLocaleString()} rows)`);
+    await refreshTables();
+  }
+
+  const dropzone = document.getElementById('dropzone');
+  const fileInput = document.getElementById('file-input');
+  fileInput.addEventListener('change', e => {
+    if (e.target.files[0]) uploadFile(e.target.files[0]);
+    e.target.value = '';
+  });
+  dropzone.addEventListener('dragover', e => { e.preventDefault(); dropzone.classList.add('border-blue-500'); });
+  dropzone.addEventListener('dragleave', () => dropzone.classList.remove('border-blue-500'));
+  dropzone.addEventListener('drop', e => {
+    e.preventDefault();
+    dropzone.classList.remove('border-blue-500');
+    if (e.dataTransfer.files[0]) uploadFile(e.dataTransfer.files[0]);
+  });
+
+  async function loadSample(kind) {
+    showUploadStatus(`Loading ${kind} sample…`);
+    const res = await fetch(`/api/tables/sample/${kind}`, { method: 'POST' });
+    const data = await res.json();
+    if (!res.ok) return showUploadStatus(data.detail || 'Failed', true);
+    const names = (data.loaded || []).map(x => '@' + x.name).join(', ');
+    showUploadStatus(`Loaded ${names}`);
+    await refreshTables();
+  }
+
+  async function previewTable(name) {
+    const res = await fetch(`/api/tables/${encodeURIComponent(name)}/preview`);
+    const data = await res.json();
+    document.getElementById('preview-title').textContent = `@${name} (top ${data.row_count} rows)`;
+    document.getElementById('preview-body').innerHTML = renderHtmlTable(data.columns, data.rows);
+    document.getElementById('preview-modal').classList.remove('hidden');
+  }
+  function closePreviewModal() { document.getElementById('preview-modal').classList.add('hidden'); }
+
+  async function editNote(name) {
+    const current = (cachedTables.find(t => t.name === name) || {}).description || '';
+    const updated = prompt(`Describe @${name} for the AI analyst:`, current);
+    if (updated === null) return;
+    await fetch(`/api/tables/${encodeURIComponent(name)}/note`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ description: updated }),
+    });
+    await refreshTables();
+  }
+
+  async function deleteTable(name) {
+    if (!confirm(`Drop table @${name}?`)) return;
+    await fetch(`/api/tables/${encodeURIComponent(name)}`, { method: 'DELETE' });
+    await refreshTables();
+  }
+
+  function openPasteModal() { document.getElementById('paste-modal').classList.remove('hidden'); }
+  function closePasteModal() { document.getElementById('paste-modal').classList.add('hidden'); }
+  async function submitPasteCSV() {
+    const table_name = document.getElementById('paste-name').value.trim() || 'pasted_data';
+    const description = document.getElementById('paste-desc').value.trim();
+    const csv_text = document.getElementById('paste-csv').value;
+    const res = await fetch('/api/tables/paste', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ table_name, description, csv_text }),
+    });
+    const data = await res.json();
+    if (!res.ok) return alert(data.detail || 'Import failed');
+    closePasteModal();
+    document.getElementById('paste-csv').value = '';
+    showUploadStatus(`Loaded @${data.name} (${data.row_count.toLocaleString()} rows)`);
+    await refreshTables();
+  }
+
+  // ---------------- Sessions & Chat ----------------
+
+  async function refreshSessions() {
+    const res = await fetch('/api/sessions');
+    const sessions = await res.json();
+    if (!sessions.length) {
+      await newSession();
+      return;
+    }
+    if (!currentSessionId || !sessions.some(s => s.id === currentSessionId)) {
+      currentSessionId = sessions[0].id;
+    }
+    document.getElementById('sessions-list').innerHTML = sessions.map(s => `
+      <div class="flex items-center gap-1 group">
+        <button onclick="selectSession(${s.id})" class="flex-1 text-left truncate px-2 py-1.5 rounded-lg cursor-pointer ${s.id === currentSessionId ? 'bg-blue-600/15 text-blue-600 dark:text-blue-400 font-semibold' : 'hover:bg-slate-100 dark:hover:bg-slate-800'}">
+          ${esc(s.title)}
+        </button>
+        <button onclick="deleteSession(${s.id})" class="opacity-0 group-hover:opacity-100 text-slate-400 hover:text-red-500 px-1 cursor-pointer">✕</button>
+      </div>
+    `).join('');
+  }
+
+  async function newSession() {
+    const res = await fetch('/api/sessions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title: 'New analysis' }),
+    });
+    const data = await res.json();
+    currentSessionId = data.id;
+    await refreshSessions();
+    await loadSessionMessages(currentSessionId);
+  }
+
+  async function selectSession(id) {
+    currentSessionId = id;
+    await refreshSessions();
+    await loadSessionMessages(id);
+  }
+
+  async function deleteSession(id) {
+    await fetch(`/api/sessions/${id}`, { method: 'DELETE' });
+    if (currentSessionId === id) currentSessionId = null;
+    await refreshSessions();
+    if (currentSessionId) await loadSessionMessages(currentSessionId);
+  }
+
+  function renderHtmlTable(columns, rows) {
+    if (!columns || !columns.length) return '<div class="text-slate-400">No rows</div>';
+    return `
+      <table class="w-full text-left border-collapse">
+        <thead>
+          <tr class="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60">
+            ${columns.map(c => `<th class="px-2.5 py-1.5 font-mono text-[11px] font-semibold whitespace-nowrap">${esc(c)}</th>`).join('')}
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-slate-200/60 dark:divide-slate-800/60">
+          ${(rows || []).map(r => `<tr>${r.map(v => `<td class="px-2.5 py-1 whitespace-nowrap font-mono text-[11px]">${esc(v)}</td>`).join('')}</tr>`).join('')}
+        </tbody>
+      </table>
+    `;
+  }
+
+  function downloadCSV(columns, rows, filename = 'query_result.csv') {
+    const escapeCell = v => {
+      const s = v == null ? '' : String(v);
+      return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+    };
+    const lines = [columns.map(escapeCell).join(',')];
+    rows.forEach(r => lines.push(r.map(escapeCell).join(',')));
+    const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = filename;
+    a.click();
+  }
+
+  const messagePayloadStore = {};
+
+  function renderMessage(m) {
+    if (m.role === 'user') {
+      return `
+        <div class="flex justify-end">
+          <div class="max-w-2xl px-4 py-2.5 rounded-2xl bg-blue-600 text-white text-sm">
+            ${esc(m.content)}
+          </div>
+        </div>
+      `;
+    }
+
+    const mid = m.id || Math.floor(Math.random() * 1e9);
+    messagePayloadStore[mid] = m;
+    const isKpi = !m.chart && m.rows && m.rows.length === 1 && m.columns && m.columns.length <= 3;
+
+    return `
+      <div class="p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-4 shadow-xs">
+        <p class="text-sm leading-relaxed ${m.error ? 'text-red-500' : 'text-slate-700 dark:text-slate-200'}">
+          ${esc(m.content)}
+        </p>
+
+        ${m.chart ? `<div id="plot-${mid}" class="w-full h-80 sm:h-96"></div>` : ''}
+
+        ${isKpi ? `
+          <div class="flex flex-wrap gap-4">
+            ${m.columns.map((col, idx) => `
+              <div class="p-4 rounded-xl bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 min-w-[160px]">
+                <div class="text-xs text-slate-400 font-mono">${esc(col)}</div>
+                <div class="text-3xl font-extrabold mt-1">${esc(m.rows[0][idx])}</div>
+              </div>
+            `).join('')}
+          </div>
+        ` : ''}
+
+        ${m.sql_query ? `
+          <div class="flex flex-wrap items-center gap-3 text-xs pt-1 border-t border-slate-200/70 dark:border-slate-800">
+            <details class="w-full">
+              <summary class="text-slate-500 hover:text-blue-500 cursor-pointer select-none inline-flex items-center gap-2">
+                <span>Inspect SQL</span>
+                <span class="text-slate-400">· ${m.row_count || 0} rows</span>
+                ${m.total_tokens ? `<span class="text-slate-400 font-mono">· ${m.total_tokens.toLocaleString()} tok</span>` : ''}
+              </summary>
+              <pre class="mt-2 p-3 rounded-xl bg-slate-100 dark:bg-slate-950 text-xs font-mono overflow-x-auto">${esc(m.sql_query)}</pre>
+            </details>
+            ${m.columns && m.columns.length ? `
+              <details class="w-full">
+                <summary class="text-slate-500 hover:text-blue-500 cursor-pointer select-none inline-flex items-center gap-3">
+                  <span>Data Table (${Math.min(m.rows.length, 200)} shown)</span>
+                  <button type="button" onclick="event.preventDefault(); downloadCSV(messagePayloadStore[${mid}].columns, messagePayloadStore[${mid}].rows)" class="text-blue-500 hover:underline cursor-pointer">
+                    Download CSV
+                  </button>
+                </summary>
+                <div class="mt-2 max-h-64 overflow-auto rounded-lg border border-slate-200 dark:border-slate-800">
+                  ${renderHtmlTable(m.columns, m.rows)}
+                </div>
+              </details>
+            ` : ''}
+          </div>
+        ` : ''}
+      </div>
+    `;
+  }
+
+  function plotAllCharts(messages) {
+    const fg = isDark() ? '#e2e8f0' : '#0f172a';
+    messages.forEach(m => {
+      if (!m.chart || !m.id) return;
+      const el = document.getElementById('plot-' + m.id);
+      if (!el) return;
+      const layout = JSON.parse(JSON.stringify(m.chart.layout || {}));
+      layout.font = { color: fg, family: 'Inter, system-ui, sans-serif' };
+      Plotly.newPlot(el, m.chart.data || [], layout, { responsive: true, displaylogo: false });
+    });
+  }
+
+  async function loadSessionMessages(sessionId) {
+    const res = await fetch(`/api/sessions/${sessionId}/messages`);
+    const msgs = await res.json();
+    document.getElementById('empty-state').classList.toggle('hidden', msgs.length > 0);
+    document.getElementById('messages').innerHTML = msgs.map(renderMessage).join('');
+    plotAllCharts(msgs);
+    const sc = document.getElementById('chat-scroll');
+    sc.scrollTop = sc.scrollHeight;
+  }
+
+  document.getElementById('ask-form').addEventListener('submit', async e => {
+    e.preventDefault();
+    const inp = document.getElementById('question-input');
+    const q = inp.value.trim();
+    if (!q || !currentSessionId) return;
+
+    const btn = document.getElementById('send-btn');
+    btn.disabled = true;
+    btn.textContent = 'Querying…';
+    inp.value = '';
+
+    document.getElementById('empty-state').classList.add('hidden');
+    const msgsEl = document.getElementById('messages');
+    msgsEl.insertAdjacentHTML('beforeend', renderMessage({ role: 'user', content: q }));
+    const thinkingId = 'thinking-' + Date.now();
+    msgsEl.insertAdjacentHTML('beforeend', `<div id="${thinkingId}" class="p-4 rounded-2xl border border-blue-500/30 bg-blue-500/5 text-xs text-blue-500 animate-pulse">Generating DuckDB SQL &amp; plotting…</div>`);
+    const sc = document.getElementById('chat-scroll');
+    sc.scrollTop = sc.scrollHeight;
+
+    try {
+      const res = await fetch(`/api/sessions/${currentSessionId}/ask`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ question: q }),
+      });
+      const data = await res.json();
+      document.getElementById(thinkingId)?.remove();
+      if (!res.ok) {
+        msgsEl.insertAdjacentHTML('beforeend', renderMessage({ role: 'assistant', content: data.detail || 'Error', error: 'api_error' }));
+      } else {
+        const msgObj = { ...data, total_tokens: (data.usage || {}).total_tokens || 0 };
+        msgsEl.insertAdjacentHTML('beforeend', renderMessage(msgObj));
+        plotAllCharts([msgObj]);
+      }
+      await refreshSessions();
+    } finally {
+      btn.disabled = false;
+      btn.textContent = 'Plot →';
+      sc.scrollTop = sc.scrollHeight;
+    }
+  });
+
+  document.getElementById('question-input').addEventListener('keydown', e => {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      document.getElementById('ask-form').requestSubmit();
+    }
+  });
+
+  (async function init() {
+    await refreshTables();
+    await refreshSessions();
+    if (currentSessionId) await loadSessionMessages(currentSessionId);
+  })();
+</script>
+</body>
+</html>

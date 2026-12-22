@@ -1,0 +1,24 @@
+services:
+  notableau-lite:
+    build: .
+    container_name: notableau-lite
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8003:8000"
+    environment:
+      LLM_BASE_URL: "${LLM_BASE_URL:-}"
+      LLM_API_KEY: "${LLM_API_KEY:-}"
+      LLM_MODEL: "${LLM_MODEL:-Qwen/Qwen4-35B-A3B}"
+      MAX_UPLOAD_MB: "${MAX_UPLOAD_MB:-50}"
+      MAX_QUERY_ROWS: "${MAX_QUERY_ROWS:-5000}"
+      MAX_SQL_RETRIES: "${MAX_SQL_RETRIES:-2}"
+      DATA_DIR: "/app/data"
+    volumes:
+      - notableau_data:/app/data
+    mem_limit: 1g
+    cpus: 1.5
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  notableau_data:
