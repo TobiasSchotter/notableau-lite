@@ -18,24 +18,31 @@ logger = logging.getLogger(__name__)
 JSON_FENCE_RE = re.compile(r"```(?:json)?\s*([\s\S]*?)```", re.IGNORECASE)
 THINK_TAG_RE = re.compile(r"<think>[\s\S]*?</think>", re.IGNORECASE)
 
-PALETTE = [
-    "#3b82f6",  # blue
-    "#10b981",  # emerald
-    "#f59e0b",  # amber
-    "#ef4444",  # red
-    "#8b5cf6",  # violet
-    "#06b6d4",  # cyan
-    "#ec4899",  # pink
-    "#84cc16",  # lime
-    "#f97316",  # orange
-    "#14b8a6",  # teal
+# IBCS-compliant palettes: restrained neutral tonal ramp + semantic variance colors
+IBCS_NEUTRAL_PALETTE = [
+    "#334155",  # deep slate (primary actual)
+    "#64748b",  # medium slate
+    "#94a3b8",  # light slate
+    "#2563eb",  # IBCS highlight blue (accent)
+    "#475569",  # charcoal slate
+    "#cbd5e1",  # pale slate
+    "#1d4ed8",  # deep accent blue
+    "#60a5fa",  # soft accent blue
 ]
+IBCS_POS_COLOR = "#2e9e5b"  # IBCS semantic positive / favorable
+IBCS_NEG_COLOR = "#d9383a"  # IBCS semantic negative / unfavorable
 
 
 class ChartPlan(BaseModel):
     sql: str
     chart_type: Literal["line", "bar", "area", "scatter", "pie", "kpi", "table"] = "bar"
+    orientation: Literal["v", "h"] = "v"
+    semantic_mode: Literal["neutral", "variance"] = "neutral"
     title: str = "Query Result"
+    reporting_unit: str = ""
+    measure: str = ""
+    unit: str = ""
+    time_period: str = ""
     x: str | None = None
     y: list[str] = Field(default_factory=list)
     color: str | None = None
@@ -122,6 +129,7 @@ def build_plotly_figure(plan: ChartPlan, columns: list[str], rows: list[list[Any
 
     xi = col_idx[x_col]
     traces: list[dict[str, Any]] = []
+    is_horiz = plan.chart_type == "bar" and plan.orientation == "h"
 
     if plan.chart_type == "pie":
         yi = col_idx[y_cols[0]]
@@ -131,7 +139,7 @@ def build_plotly_figure(plan: ChartPlan, columns: list[str], rows: list[list[Any
                 "labels": [r[xi] for r in rows],
                 "values": [r[yi] for r in rows],
                 "hole": 0.35,
-                "marker": {"colors": PALETTE},
+                "marker": {"colors": IBCS_NEUTRAL_PALETTE},
             }
         )
     elif color_col is not None:
@@ -145,35 +153,77 @@ def build_plotly_figure(plan: ChartPlan, columns: list[str], rows: list[list[Any
             ys.append(r[yi])
 
         for idx, (group_name, (xs, ys)) in enumerate(groups.items()):
-            color = PALETTE[idx % len(PALETTE)]
-            traces.append(_make_trace(plan, group_name, xs, ys, color))
+            color = IBCS_NEUTRAL_PALETTE[idx % len(IBCS_NEUTRAL_PALETTE)]
+            traces.append(_make_trace(plan, group_name, xs, ys, color, show_labels=False))
     else:
         xs = [r[xi] for r in rows]
+        show_labels = plan.chart_type == "bar" and len(y_cols) == 1 and len(rows) <= 16
         for idx, y_name in enumerate(y_cols):
             yi = col_idx[y_name]
             ys = [r[yi] for r in rows]
-            color = PALETTE[idx % len(PALETTE)]
-            traces.append(_make_trace(plan, y_name, xs, ys, color))
+            if plan.semantic_mode == "variance" and plan.chart_type == "bar":
+                color: Any = [
+                    IBCS_POS_COLOR if (isinstance(v, (int, float)) and v >= 0) else IBCS_NEG_COLOR
+                    for v in ys
+                ]
+            else:
+                color = IBCS_NEUTRAL_PALETTE[idx % len(IBCS_NEUTRAL_PALETTE)]
+            traces.append(_make_trace(plan, y_name, xs, ys, color, show_labels=show_labels))
 
+    has_legend = len(traces) > 1 or plan.chart_type == "pie"
     layout: dict[str, Any] = {
-        "title": {"text": plan.title, "x": 0.01, "xanchor": "left", "font": {"size": 16}},
-        "margin": {"l": 56, "r": 24, "t": 54, "b": 48},
+        "margin": {
+            "l": 140 if is_horiz else 56,
+            "r": 28,
+            "t": 36 if has_legend else 18,
+            "b": 64,
+        },
         "paper_bgcolor": "rgba(0,0,0,0)",
         "plot_bgcolor": "rgba(0,0,0,0)",
-        "hovermode": "x unified" if plan.chart_type in {"line", "area"} else "closest",
-        "legend": {"orientation": "h", "yanchor": "bottom", "y": 1.02, "xanchor": "right", "x": 1},
+        "dragmode": "zoom",
+        "hovermode": "closest" if (is_horiz or plan.chart_type in {"scatter", "pie"}) else "x unified",
+        "showlegend": has_legend,
+        "legend": {
+            "orientation": "h",
+            "yanchor": "bottom",
+            "y": 1.02,
+            "xanchor": "left",
+            "x": 0,
+            "font": {"size": 11},
+        },
     }
     if plan.chart_type != "pie":
-        layout["xaxis"] = {
-            "title": plan.x_label or x_col,
-            "gridcolor": "rgba(148,163,184,0.16)",
-            "automargin": True,
-        }
-        layout["yaxis"] = {
-            "title": plan.y_label or (y_cols[0] if len(y_cols) == 1 else ""),
-            "gridcolor": "rgba(148,163,184,0.16)",
-            "automargin": True,
-        }
+        if is_horiz:
+            layout["xaxis"] = {
+                "title": {"text": plan.y_label or (y_cols[0] if len(y_cols) == 1 else ""), "standoff": 10},
+                "rangemode": "tozero",
+                "zeroline": True,
+                "zerolinewidth": 1.5,
+                "gridcolor": "rgba(148,163,184,0.16)",
+                "automargin": True,
+            }
+            layout["yaxis"] = {
+                "title": {"text": plan.x_label or "", "standoff": 8},
+                "autorange": "reversed",
+                "showgrid": False,
+                "automargin": True,
+            }
+        else:
+            layout["xaxis"] = {
+                "title": {"text": plan.x_label or "", "standoff": 10},
+                "showgrid": False,
+                "showline": True,
+                "linewidth": 1,
+                "automargin": True,
+            }
+            layout["yaxis"] = {
+                "title": {"text": plan.y_label or (y_cols[0] if len(y_cols) == 1 else ""), "standoff": 8},
+                "rangemode": "tozero" if plan.chart_type in {"bar", "area"} else "normal",
+                "zeroline": True,
+                "zerolinewidth": 1.5,
+                "gridcolor": "rgba(148,163,184,0.16)",
+                "automargin": True,
+            }
         if plan.chart_type == "bar" and plan.stacked:
             layout["barmode"] = "stack"
         elif plan.chart_type == "bar":
@@ -181,15 +231,56 @@ def build_plotly_figure(plan: ChartPlan, columns: list[str], rows: list[list[Any
 
     return {
         "chart_type": plan.chart_type,
+        "orientation": plan.orientation,
+        "semantic_mode": plan.semantic_mode,
         "title": plan.title,
+        "spec": {
+            "x": x_col,
+            "y": y_cols,
+            "color": color_col,
+            "stacked": plan.stacked,
+            "x_label": plan.x_label,
+            "y_label": plan.y_label,
+        },
+        "ibcs": {
+            "reporting_unit": plan.reporting_unit,
+            "measure": plan.measure or plan.title,
+            "unit": plan.unit,
+            "time_period": plan.time_period,
+        },
         "data": traces,
         "layout": layout,
     }
 
 
-def _make_trace(plan: ChartPlan, name: str, xs: list[Any], ys: list[Any], color: str) -> dict[str, Any]:
+def _make_trace(
+    plan: ChartPlan,
+    name: str,
+    xs: list[Any],
+    ys: list[Any],
+    color: Any,
+    *,
+    show_labels: bool = False,
+) -> dict[str, Any]:
     if plan.chart_type == "bar":
-        return {"type": "bar", "name": name, "x": xs, "y": ys, "marker": {"color": color}}
+        is_horiz = plan.orientation == "h"
+        trace: dict[str, Any] = {
+            "type": "bar",
+            "name": name,
+            "orientation": "h" if is_horiz else "v",
+            "x": ys if is_horiz else xs,
+            "y": xs if is_horiz else ys,
+            "marker": {"color": color, "line": {"width": 0}},
+        }
+        if show_labels:
+            trace["text"] = [
+                f"{v:,.1f}" if isinstance(v, float) and not v.is_integer() else (f"{int(v):,}" if isinstance(v, (int, float)) else str(v))
+                for v in ys
+            ]
+            trace["textposition"] = "outside"
+            trace["cliponaxis"] = False
+            trace["textfont"] = {"size": 11}
+        return trace
     if plan.chart_type == "scatter":
         return {
             "type": "scatter",
@@ -200,7 +291,7 @@ def _make_trace(plan: ChartPlan, name: str, xs: list[Any], ys: list[Any], color:
             "marker": {"color": color, "size": 9, "opacity": 0.85},
         }
     if plan.chart_type == "area":
-        trace: dict[str, Any] = {
+        trace = {
             "type": "scatter",
             "mode": "lines",
             "name": name,
@@ -295,23 +386,34 @@ class AnalyticsEngine:
 
         schema_text = format_schema_context(tables)
         system_prompt = (
-            "You are notableau-lite, an expert DuckDB SQL data analyst and data visualization designer.\n"
+            "You are notableau-lite, an expert DuckDB SQL data analyst and IBCS (International Business Communication Standards) "
+            "visualization designer.\n"
             "Given the user's question and the DuckDB tables below, produce ONE safe, read-only DuckDB SELECT query "
-            "and a clean chart specification.\n\n"
-            "STRICT RULES:\n"
+            "and an IBCS-compliant chart specification.\n\n"
+            "STRICT SQL & IBCS RULES:\n"
             "- Write valid DuckDB SQL (SELECT or WITH ... SELECT only). Never modify data or call file/network functions.\n"
             "- Always double-quote identifiers if needed, order time series chronologically (`ORDER BY date ASC`), "
             "and use meaningful column aliases.\n"
             "- If the user asks for 'last N weeks/days', compute relative to `MAX(date_col)` in the dataset (using a CTE or subquery) "
             "when appropriate, OR `CURRENT_DATE - INTERVAL ...` if the data is current.\n"
+            "- IBCS ORIENTATION: Time dimensions ALWAYS go on the horizontal X-axis (`orientation: 'v'`, e.g. vertical column/line charts). "
+            "Structural/categorical comparisons WITHOUT time (rankings, breakdowns by country/product/channel) ALWAYS use horizontal bars "
+            "(`chart_type: 'bar'`, `orientation: 'h'`, sorted `ORDER BY metric DESC`).\n"
+            "- IBCS CHART SELECTION: Prefer `bar` (columns for time, horizontal bars for structure), `line` (continuous trends), "
+            "and `scatter` (2-numeric correlations, e.g. resolution_hours vs csat_score or headcount vs revenue). "
+            "Use `pie` when the user explicitly asks for a pie/donut chart (single metric, <= 8 slices); otherwise prefer horizontal bars.\n"
+            "- IBCS SEMANTIC COLOR: Use `semantic_mode: 'variance'` ONLY when the metric is a signed variance/change/delta (+/- good/bad); "
+            "otherwise use `semantic_mode: 'neutral'`.\n"
+            "- IBCS 3-LINE TITLE BLOCK: Fill `reporting_unit` (context/org/dataset), `measure` (what is measured), "
+            "`unit` (e.g. 'in tickets', 'in EUR', 'in %'), and `time_period` (e.g. 'Last 4 weeks · Daily').\n"
             "- For multi-series charts (e.g., counts per source per day), return tidy long format `(day, source, count)` "
             "and set `x: 'day'`, `y: ['count']`, `color: 'source'`.\n"
-            "- Choose the best `chart_type`: `line` (time trends), `bar` (comparisons/grouped/stacked), `area` (cumulative/stacked time), "
-            "`scatter` (correlations), `pie` (shares <= 7 slices), `kpi` (single metric), or `table`.\n"
             "- Return ONLY valid JSON matching:\n"
-            '{"sql": "SELECT ...", "chart_type": "line", "title": "Chart Title", "x": "col", "y": ["metric"], '
+            '{"sql": "SELECT ...", "chart_type": "bar", "orientation": "v", "semantic_mode": "neutral", '
+            '"title": "Short Title", "reporting_unit": "Support Operations", "measure": "Ticket Volume", '
+            '"unit": "in tickets", "time_period": "Last 4 weeks · Daily", "x": "col", "y": ["metric"], '
             '"color": null, "stacked": false, "x_label": "", "y_label": "", '
-            '"insight": "1-2 concise sentences describing what this chart answers."}\n\n'
+            '"insight": "1 crisp headline takeaway describing the key finding."}\n\n'
             f"AVAILABLE DUCKDB TABLES:\n{schema_text}"
         )
 

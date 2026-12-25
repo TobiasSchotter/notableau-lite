@@ -13,7 +13,11 @@ from openpyxl import Workbook
 from notableau_lite.config import Settings
 from notableau_lite.engine import AnalyticsEngine, ChartPlan, build_plotly_figure
 from notableau_lite.main import create_app
-from notableau_lite.samples import load_ecommerce_sample, load_support_tickets_sample
+from notableau_lite.samples import (
+    load_ecommerce_sample,
+    load_saas_finance_sample,
+    load_support_tickets_sample,
+)
 from notableau_lite.sql_guard import UnsafeSQLError, sanitize_table_name, validate_readonly_sql
 from notableau_lite.store import AnalyticsStore
 
@@ -73,7 +77,11 @@ def test_ingest_csv_xlsx_and_samples(tmp_path: Path) -> None:
     assert t_prof["row_count"] > 500
 
     e_profs = load_ecommerce_sample(store)
-    assert {x["name"] for x in e_profs} == {"customers", "orders"}
+    assert {x["name"] for x in e_profs} == {"customers", "products", "orders"}
+
+    f_prof = load_saas_finance_sample(store)
+    assert f_prof["name"] == "monthly_financials"
+    assert f_prof["row_count"] == 96
 
     # Join query works in read-only sandbox
     res = store.execute_readonly_query(
@@ -107,6 +115,36 @@ def test_build_plotly_figure_grouped_stacked() -> None:
     assert fig is not None
     assert len(fig["data"]) == 2
     assert fig["layout"]["barmode"] == "stack"
+    assert fig["layout"]["yaxis"]["rangemode"] == "tozero"
+
+
+def test_build_plotly_figure_ibcs_horizontal_and_variance() -> None:
+    # IBCS structural horizontal bar + variance semantic colors
+    plan = ChartPlan(
+        sql="SELECT channel, delta_pct FROM t ORDER BY delta_pct DESC",
+        chart_type="bar",
+        orientation="h",
+        semantic_mode="variance",
+        title="Channel Variance",
+        reporting_unit="Bike Shop",
+        measure="Revenue Variance",
+        unit="in %",
+        time_period="Q4 2026 vs Q3 2026",
+        x="channel",
+        y=["delta_pct"],
+    )
+    fig = build_plotly_figure(
+        plan,
+        ["channel", "delta_pct"],
+        [["direct_web", 14.2], ["paid_ads", -6.5]],
+    )
+    assert fig is not None
+    assert fig["ibcs"]["reporting_unit"] == "Bike Shop"
+    assert fig["ibcs"]["unit"] == "in %"
+    trace = fig["data"][0]
+    assert trace["orientation"] == "h"
+    assert trace["marker"]["color"] == ["#2e9e5b", "#d9383a"]
+    assert fig["layout"]["yaxis"]["autorange"] == "reversed"
 
 
 @pytest.mark.asyncio
@@ -187,3 +225,26 @@ def test_fastapi_routes_upload_sample_and_demo_query(tmp_path: Path) -> None:
         payload = ask.json()
         assert payload["chart"] is not None
         assert payload["row_count"] > 20
+
+
+def test_passcode_gate_protects_app_and_api(tmp_path: Path) -> None:
+    app = create_app(Settings(DATA_DIR=tmp_path, SITE_PASSCODE="1243"))
+    with TestClient(app) as client:
+        assert client.get("/api/health").json()["passcode_enabled"] is True
+
+        r = client.get("/", follow_redirects=False)
+        assert r.status_code == 303
+        assert r.headers["location"].startswith("/unlock")
+
+        assert client.get("/api/tables").status_code == 401
+
+        bad = client.post("/unlock", data={"passcode": "0000", "next": "/"}, follow_redirects=False)
+        assert bad.status_code == 303
+        assert "error=1" in bad.headers["location"]
+
+        good = client.post("/unlock", data={"passcode": "1243", "next": "/"}, follow_redirects=False)
+        assert good.status_code == 303
+        assert "notableau_gate" in client.cookies
+
+        assert client.get("/").status_code == 200
+        assert client.get("/api/tables").status_code == 200

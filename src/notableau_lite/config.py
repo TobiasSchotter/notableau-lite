@@ -20,6 +20,7 @@ class Settings(BaseSettings):
     data_dir: Path = Field(default=Path("data"), alias="DATA_DIR")
     app_host: str = Field(default="0.0.0.0", alias="APP_HOST")
     app_port: int = Field(default=8000, alias="APP_PORT")
+    site_passcode: str = Field(default="", alias="SITE_PASSCODE")
 
     @property
     def duckdb_path(self) -> Path:
@@ -32,3 +33,7 @@ class Settings(BaseSettings):
     @property
     def llm_configured(self) -> bool:
         return bool(self.llm_base_url.strip() and self.llm_api_key.strip())
+
+    @property
+    def passcode_enabled(self) -> bool:
+        return bool(self.site_passcode.strip())

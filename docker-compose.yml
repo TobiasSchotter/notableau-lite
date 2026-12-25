@@ -12,6 +12,7 @@ services:
       MAX_UPLOAD_MB: "${MAX_UPLOAD_MB:-50}"
       MAX_QUERY_ROWS: "${MAX_QUERY_ROWS:-5000}"
       MAX_SQL_RETRIES: "${MAX_SQL_RETRIES:-2}"
+      SITE_PASSCODE: "${SITE_PASSCODE:-}"
       DATA_DIR: "/app/data"
     volumes:
       - notableau_data:/app/data

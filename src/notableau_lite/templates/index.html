@@ -18,6 +18,14 @@
     <!-- Top Bar -->
     <header class="h-14 shrink-0 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-4 flex items-center justify-between gap-4">
       <div class="flex items-center gap-3">
+        <a
+          href="https://slopgranate.de"
+          class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white transition"
+          title="Back to slopgranate.de"
+        >
+          <span aria-hidden="true">←</span>
+          <span>slopgranate.de</span>
+        </a>
         <span class="text-lg font-extrabold tracking-tight bg-gradient-to-r from-blue-500 to-emerald-500 bg-clip-text text-transparent">
           notableau-lite
         </span>
@@ -60,12 +68,15 @@
             <div class="text-[11px] text-slate-400 mt-0.5">or click to browse (max {{ max_upload_mb }} MB)</div>
           </label>
 
-          <div class="flex gap-1.5">
-            <button onclick="loadSample('support_tickets')" class="flex-1 text-[11px] px-2 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 font-medium cursor-pointer">
-              + Sample: Tickets
+          <div class="grid grid-cols-3 gap-1.5">
+            <button onclick="loadSample('support_tickets')" class="text-[11px] px-1.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 font-medium cursor-pointer truncate" title="180 days of SaaS support tickets (~5,000 rows)">
+              + Tickets
             </button>
-            <button onclick="loadSample('ecommerce')" class="flex-1 text-[11px] px-2 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 font-medium cursor-pointer">
-              + Sample: Bike Shop
+            <button onclick="loadSample('ecommerce')" class="text-[11px] px-1.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 font-medium cursor-pointer truncate" title="365 days: customers + products + 3,500 orders">
+              + Bike Shop
+            </button>
+            <button onclick="loadSample('saas_finance')" class="text-[11px] px-1.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 font-medium cursor-pointer truncate" title="24 months x 4 regions Actual vs Plan financials">
+              + Finance
             </button>
           </div>
           <div id="upload-status" class="hidden text-xs px-2.5 py-1.5 rounded-lg"></div>
@@ -102,9 +113,9 @@
                 <div class="font-semibold text-violet-500 mb-0.5">Multi-table JOIN</div>
                 <div class="text-slate-600 dark:text-slate-300">Total revenue by product line and customer country</div>
               </button>
-              <button onclick="usePrompt(this.dataset.p)" data-p="Weekly revenue trend by sales channel as a line chart" class="p-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-blue-500 transition cursor-pointer">
-                <div class="font-semibold text-amber-500 mb-0.5">Channel trend</div>
-                <div class="text-slate-600 dark:text-slate-300">Weekly revenue trend by sales channel as a line chart</div>
+              <button onclick="usePrompt(this.dataset.p)" data-p="Monthly revenue variance vs plan (variance_k_eur) for DACH over the last 12 months" class="p-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-blue-500 transition cursor-pointer">
+                <div class="font-semibold text-amber-500 mb-0.5">IBCS Variance</div>
+                <div class="text-slate-600 dark:text-slate-300">Monthly revenue variance vs plan (DACH, last 12 months)</div>
               </button>
             </div>
           </div>
@@ -412,13 +423,55 @@
     messagePayloadStore[mid] = m;
     const isKpi = !m.chart && m.rows && m.rows.length === 1 && m.columns && m.columns.length <= 3;
 
+    // Build IBCS 3-line title header when chart is present
+    let ibcsHeader = '';
+    if (m.chart) {
+      const ibcs = m.chart.ibcs || {};
+      const reportingUnit = ibcs.reporting_unit || '';
+      const measure = ibcs.measure || m.chart.title || '';
+      const unit = ibcs.unit || '';
+      const timePeriod = ibcs.time_period || '';
+      const compatOpts = getCompatibleChartOptions(m);
+      const currentVariant = detectCurrentVariant(m);
+      const chartSelectHtml = compatOpts.length > 1
+        ? `<select id="chart-type-${mid}" onchange="switchChartVariant(${mid}, this.value)" title="Switch chart type" class="h-7 px-2 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 text-[11px] cursor-pointer focus:outline-none">
+            ${compatOpts.map(o => `<option value="${o.value}" ${o.value === currentVariant ? 'selected' : ''}>${o.label}</option>`).join('')}
+          </select>`
+        : '';
+      ibcsHeader = `
+        <div class="flex flex-wrap items-start justify-between gap-3 pb-2.5 border-b border-slate-300 dark:border-slate-700">
+          <div class="min-w-0">
+            ${reportingUnit ? `<div class="text-[11px] font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">${esc(reportingUnit)}</div>` : ''}
+            <div class="text-sm font-bold text-slate-900 dark:text-slate-100 leading-snug">
+              ${esc(measure)}${unit ? ` <span class="font-normal text-slate-500 dark:text-slate-400">(${esc(unit)})</span>` : ''}
+            </div>
+            ${timePeriod ? `<div class="text-xs text-slate-500 dark:text-slate-400">${esc(timePeriod)}</div>` : ''}
+          </div>
+          <div class="flex items-center gap-1.5 shrink-0 text-[11px]" role="toolbar" aria-label="Chart controls">
+            ${chartSelectHtml}
+            <button type="button" onclick="zoomPlot(${mid}, 0.72)" title="Zoom in (or drag an area on the chart)" class="w-7 h-7 rounded-md border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 font-semibold text-slate-600 dark:text-slate-300 cursor-pointer">+</button>
+            <button type="button" onclick="zoomPlot(${mid}, 1.38)" title="Zoom out" class="w-7 h-7 rounded-md border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 font-semibold text-slate-600 dark:text-slate-300 cursor-pointer">−</button>
+            <button type="button" onclick="resetPlot(${mid})" title="Reset view (or double-click chart)" class="px-2 h-7 rounded-md border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 cursor-pointer">Reset</button>
+            <button type="button" onclick="exportPlotPng(${mid})" title="Download PNG" class="px-2 h-7 rounded-md border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500 dark:text-slate-400 cursor-pointer">PNG</button>
+          </div>
+        </div>
+      `;
+    }
+
     return `
-      <div class="p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-4 shadow-xs">
-        <p class="text-sm leading-relaxed ${m.error ? 'text-red-500' : 'text-slate-700 dark:text-slate-200'}">
+      <div class="p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-3.5 shadow-xs">
+        <p class="text-sm font-medium leading-relaxed ${m.error ? 'text-red-500' : 'text-slate-800 dark:text-slate-100'}">
           ${esc(m.content)}
         </p>
 
-        ${m.chart ? `<div id="plot-${mid}" class="w-full h-80 sm:h-96"></div>` : ''}
+        ${m.chart ? `
+          <div class="space-y-2">
+            ${ibcsHeader}
+            <div class="relative w-full h-[380px] sm:h-[420px] overflow-hidden">
+              <div id="plot-${mid}" class="w-full h-full"></div>
+            </div>
+          </div>
+        ` : ''}
 
         ${isKpi ? `
           <div class="flex flex-wrap gap-4">
@@ -432,7 +485,7 @@
         ` : ''}
 
         ${m.sql_query ? `
-          <div class="flex flex-wrap items-center gap-3 text-xs pt-1 border-t border-slate-200/70 dark:border-slate-800">
+          <div class="flex flex-wrap items-center gap-3 text-xs pt-2 border-t border-slate-200/70 dark:border-slate-800">
             <details class="w-full">
               <summary class="text-slate-500 hover:text-blue-500 cursor-pointer select-none inline-flex items-center gap-2">
                 <span>Inspect SQL</span>
@@ -460,16 +513,445 @@
     `;
   }
 
-  function plotAllCharts(messages) {
-    const fg = isDark() ? '#e2e8f0' : '#0f172a';
-    messages.forEach(m => {
-      if (!m.chart || !m.id) return;
-      const el = document.getElementById('plot-' + m.id);
-      if (!el) return;
-      const layout = JSON.parse(JSON.stringify(m.chart.layout || {}));
-      layout.font = { color: fg, family: 'Inter, system-ui, sans-serif' };
-      Plotly.newPlot(el, m.chart.data || [], layout, { responsive: true, displaylogo: false });
+  const IBCS_DARK_RAMP = ['#e2e8f0', '#94a3b8', '#64748b', '#3b82f6', '#cbd5e1', '#475569', '#60a5fa', '#334155'];
+  const IBCS_LIGHT_RAMP = ['#1e293b', '#475569', '#94a3b8', '#2563eb', '#64748b', '#cbd5e1', '#1d4ed8', '#334155'];
+  const IBCS_POS = '#2e9e5b';
+  const IBCS_NEG = '#d9383a';
+  const DATE_LIKE_RE = /^\d{4}-\d{2}(?:-\d{2})?(?:[T\s]\d{2}:\d{2})?/;
+
+  function _isNumericCol(rows, colIdx) {
+    let seen = false;
+    for (let i = 0; i < Math.min(rows.length, 30); i++) {
+      const v = rows[i][colIdx];
+      if (v === null || v === undefined) continue;
+      if (typeof v !== 'number' || !Number.isFinite(v)) return false;
+      seen = true;
+    }
+    return seen;
+  }
+
+  function _isDateLikeCol(rows, colIdx) {
+    let seen = false;
+    for (let i = 0; i < Math.min(rows.length, 30); i++) {
+      const v = rows[i][colIdx];
+      if (v === null || v === undefined) continue;
+      if (typeof v !== 'string' || !DATE_LIKE_RE.test(v.trim())) return false;
+      seen = true;
+    }
+    return seen;
+  }
+
+  function _resolveChartSpec(m) {
+    const cols = m.columns || [];
+    const rows = m.rows || [];
+    const spec = (m.chart && m.chart.spec) || null;
+    if (spec && spec.x && Array.isArray(spec.y) && spec.y.length) {
+      return spec;
+    }
+    if (!cols.length || !rows.length) return null;
+    const numericCols = cols.filter((_, i) => _isNumericCol(rows, i));
+    if (!numericCols.length) return null;
+    const xCol = cols[0];
+    const remaining = cols.slice(1);
+    const nonNumRem = remaining.filter(c => !numericCols.includes(c));
+    const yCols = remaining.filter(c => numericCols.includes(c));
+    return {
+      x: xCol,
+      y: yCols.length ? [yCols[0]] : [numericCols[0]],
+      color: nonNumRem.length ? nonNumRem[0] : null,
+      stacked: !!(m.chart && m.chart.layout && m.chart.layout.barmode === 'stack'),
+      x_label: '',
+      y_label: '',
+    };
+  }
+
+  function detectCurrentVariant(m) {
+    const ch = m.chart || {};
+    const t = ch.chart_type || 'bar';
+    const orient = ch.orientation || 'v';
+    const stacked = !!(ch.layout && ch.layout.barmode === 'stack');
+    if (t === 'bar') {
+      if (orient === 'h') return stacked ? 'bar_h_stacked' : 'bar_h';
+      return stacked ? 'bar_v_stacked' : 'bar_v';
+    }
+    return t;
+  }
+
+  function getCompatibleChartOptions(m) {
+    const cols = m.columns || [];
+    const rows = m.rows || [];
+    const spec = _resolveChartSpec(m);
+    if (!spec || !rows.length) return [];
+
+    const xi = cols.indexOf(spec.x);
+    const yi = cols.indexOf(spec.y[0]);
+    if (xi === -1 || yi === -1) return [];
+
+    const isTimeX = _isDateLikeCol(rows, xi);
+    const isNumX = _isNumericCol(rows, xi);
+    const hasMultiSeries = Boolean(spec.color) || spec.y.length > 1;
+    const uniqueX = new Set(rows.map(r => r[xi])).size;
+    const yVals = rows.map(r => r[yi]).filter(v => typeof v === 'number' && Number.isFinite(v));
+    const allPositive = yVals.length > 0 && yVals.every(v => v > 0);
+    const allNonNeg = yVals.length > 0 && yVals.every(v => v >= 0);
+
+    const opts = [];
+    // Columns / Stacked Columns
+    if (uniqueX <= 65) {
+      opts.push({ value: 'bar_v', label: hasMultiSeries ? 'Grouped Columns' : 'Columns' });
+      if (hasMultiSeries) opts.push({ value: 'bar_v_stacked', label: 'Stacked Columns' });
+    }
+    // Horizontal Bars (great for categories / rankings)
+    if (!isTimeX && uniqueX <= 30) {
+      opts.push({ value: 'bar_h', label: hasMultiSeries ? 'Grouped Bars' : 'Horizontal Bars' });
+      if (hasMultiSeries) opts.push({ value: 'bar_h_stacked', label: 'Stacked Bars' });
+    }
+    // Line & Area (only when X is ordered time or numeric and >= 2 points)
+    if ((isTimeX || isNumX) && uniqueX >= 2) {
+      opts.push({ value: 'line', label: 'Line' });
+      if (allNonNeg) opts.push({ value: 'area', label: hasMultiSeries ? 'Stacked Area' : 'Area' });
+    }
+    // Scatter (only when X and Y are both numeric, OR >= 2 numeric columns exist)
+    const numericCount = cols.filter((_, i) => _isNumericCol(rows, i)).length;
+    if ((isNumX && rows.length >= 2) || (numericCount >= 2 && rows.length >= 2 && !isTimeX)) {
+      opts.push({ value: 'scatter', label: 'Scatter' });
+    }
+    // Pie / Donut (ONLY single series, positive values, 2..10 slices)
+    if (!hasMultiSeries && allPositive && uniqueX >= 2 && uniqueX <= 10 && !isTimeX) {
+      opts.push({ value: 'pie', label: 'Pie / Donut' });
+    }
+    return opts;
+  }
+
+  function buildVariantFigure(m, variant) {
+    const cols = m.columns || [];
+    const rows = m.rows || [];
+    const spec = _resolveChartSpec(m);
+    if (!spec) return m.chart;
+
+    const xi = cols.indexOf(spec.x);
+    const ci = spec.color ? cols.indexOf(spec.color) : -1;
+    let yNames = spec.y.filter(y => cols.includes(y));
+    const isVariance = m.chart && m.chart.semantic_mode === 'variance';
+
+    let chartType = variant;
+    let orient = 'v';
+    let stacked = false;
+    if (variant === 'bar_v') { chartType = 'bar'; orient = 'v'; stacked = false; }
+    else if (variant === 'bar_v_stacked') { chartType = 'bar'; orient = 'v'; stacked = true; }
+    else if (variant === 'bar_h') { chartType = 'bar'; orient = 'h'; stacked = false; }
+    else if (variant === 'bar_h_stacked') { chartType = 'bar'; orient = 'h'; stacked = true; }
+    else if (variant === 'area') { chartType = 'area'; stacked = ci !== -1 || yNames.length > 1; }
+
+    // For scatter on categorical X with >=2 numeric cols, plot numeric[0] vs numeric[1] with X as hover label
+    let scatterXIdx = xi;
+    let scatterYIdx = cols.indexOf(yNames[0]);
+    let scatterLabelIdx = -1;
+    if (chartType === 'scatter' && !_isNumericCol(rows, xi)) {
+      const numIdxs = cols.map((_, i) => i).filter(i => _isNumericCol(rows, i));
+      if (numIdxs.length >= 2) {
+        scatterXIdx = numIdxs[0];
+        scatterYIdx = numIdxs[1];
+        scatterLabelIdx = xi;
+      }
+    }
+
+    const traces = [];
+    const isHoriz = chartType === 'bar' && orient === 'h';
+    const makeBarLabels = (vals) => vals.map(v =>
+      typeof v === 'number' ? (Number.isInteger(v) ? v.toLocaleString() : v.toLocaleString(undefined, { maximumFractionDigits: 1 })) : String(v)
+    );
+
+    if (chartType === 'pie') {
+      const yi = cols.indexOf(yNames[0]);
+      traces.push({
+        type: 'pie',
+        labels: rows.map(r => r[xi]),
+        values: rows.map(r => r[yi]),
+        hole: 0.38,
+        textinfo: 'label+percent',
+        hovertemplate: '%{label}: %{value:,.2f} (%{percent})<extra></extra>',
+      });
+    } else if (chartType === 'scatter') {
+      if (ci !== -1) {
+        const groups = new Map();
+        rows.forEach(r => {
+          const k = r[ci] == null ? 'Other' : String(r[ci]);
+          if (!groups.has(k)) groups.set(k, { x: [], y: [], text: [] });
+          const g = groups.get(k);
+          g.x.push(r[scatterXIdx]);
+          g.y.push(r[scatterYIdx]);
+          if (scatterLabelIdx !== -1) g.text.push(String(r[scatterLabelIdx]));
+        });
+        groups.forEach((g, name) => {
+          traces.push({
+            type: 'scatter',
+            mode: 'markers',
+            name,
+            x: g.x,
+            y: g.y,
+            text: g.text.length ? g.text : undefined,
+            marker: { size: 9, opacity: 0.85 },
+          });
+        });
+      } else {
+        traces.push({
+          type: 'scatter',
+          mode: 'markers',
+          name: cols[scatterYIdx],
+          x: rows.map(r => r[scatterXIdx]),
+          y: rows.map(r => r[scatterYIdx]),
+          text: scatterLabelIdx !== -1 ? rows.map(r => String(r[scatterLabelIdx])) : undefined,
+          marker: { size: 9, opacity: 0.85 },
+        });
+      }
+    } else if (ci !== -1) {
+      const yi = cols.indexOf(yNames[0]);
+      const groups = new Map();
+      rows.forEach(r => {
+        const k = r[ci] == null ? 'Other' : String(r[ci]);
+        if (!groups.has(k)) groups.set(k, { x: [], y: [] });
+        groups.get(k).x.push(r[xi]);
+        groups.get(k).y.push(r[yi]);
+      });
+      groups.forEach((g, name) => {
+        if (chartType === 'bar') {
+          traces.push({
+            type: 'bar',
+            name,
+            orientation: isHoriz ? 'h' : 'v',
+            x: isHoriz ? g.y : g.x,
+            y: isHoriz ? g.x : g.y,
+          });
+        } else if (chartType === 'area') {
+          traces.push({
+            type: 'scatter',
+            mode: 'lines',
+            name,
+            x: g.x,
+            y: g.y,
+            fill: 'tozeroy',
+            stackgroup: stacked ? 'one' : undefined,
+            line: { width: 2 },
+          });
+        } else {
+          traces.push({
+            type: 'scatter',
+            mode: 'lines+markers',
+            name,
+            x: g.x,
+            y: g.y,
+            line: { width: 2.5 },
+            marker: { size: 5 },
+          });
+        }
+      });
+    } else {
+      const xs = rows.map(r => r[xi]);
+      const showLabels = chartType === 'bar' && yNames.length === 1 && rows.length <= 16;
+      yNames.forEach(yName => {
+        const yi = cols.indexOf(yName);
+        const ys = rows.map(r => r[yi]);
+        if (chartType === 'bar') {
+          const tr = {
+            type: 'bar',
+            name: yName,
+            orientation: isHoriz ? 'h' : 'v',
+            x: isHoriz ? ys : xs,
+            y: isHoriz ? xs : ys,
+          };
+          if (isVariance) {
+            tr.marker = { color: ys.map(v => (typeof v === 'number' && v >= 0) ? IBCS_POS : IBCS_NEG) };
+          }
+          if (showLabels) {
+            tr.text = makeBarLabels(ys);
+            tr.textposition = 'outside';
+            tr.cliponaxis = false;
+            tr.textfont = { size: 11 };
+          }
+          traces.push(tr);
+        } else if (chartType === 'area') {
+          traces.push({
+            type: 'scatter',
+            mode: 'lines',
+            name: yName,
+            x: xs,
+            y: ys,
+            fill: 'tozeroy',
+            line: { width: 2 },
+          });
+        } else {
+          traces.push({
+            type: 'scatter',
+            mode: 'lines+markers',
+            name: yName,
+            x: xs,
+            y: ys,
+            line: { width: 2.5 },
+            marker: { size: 5 },
+          });
+        }
+      });
+    }
+
+    const hasLegend = traces.length > 1 || chartType === 'pie';
+    const layout = {
+      margin: { l: isHoriz ? 140 : 56, r: 28, t: hasLegend ? 36 : 18, b: 64 },
+      paper_bgcolor: 'rgba(0,0,0,0)',
+      plot_bgcolor: 'rgba(0,0,0,0)',
+      dragmode: 'zoom',
+      hovermode: (isHoriz || chartType === 'scatter' || chartType === 'pie') ? 'closest' : 'x unified',
+      showlegend: hasLegend,
+      legend: { orientation: 'h', yanchor: 'bottom', y: 1.02, xanchor: 'left', x: 0, font: { size: 11 } },
+    };
+    if (chartType !== 'pie') {
+      if (isHoriz) {
+        layout.xaxis = { title: { text: spec.y_label || yNames[0] || '', standoff: 10 }, rangemode: 'tozero', zeroline: true, zerolinewidth: 1.5, gridcolor: 'rgba(148,163,184,0.16)', automargin: true };
+        layout.yaxis = { title: { text: spec.x_label || '', standoff: 8 }, autorange: 'reversed', showgrid: false, automargin: true };
+      } else {
+        const xTitle = chartType === 'scatter' ? cols[scatterXIdx] : (spec.x_label || '');
+        const yTitle = chartType === 'scatter' ? cols[scatterYIdx] : (spec.y_label || (yNames.length === 1 ? yNames[0] : ''));
+        layout.xaxis = { title: { text: xTitle, standoff: 10 }, showgrid: chartType === 'scatter', showline: true, linewidth: 1, automargin: true };
+        layout.yaxis = { title: { text: yTitle, standoff: 8 }, rangemode: (chartType === 'bar' || chartType === 'area') ? 'tozero' : 'normal', zeroline: true, zerolinewidth: 1.5, gridcolor: 'rgba(148,163,184,0.16)', automargin: true };
+      }
+      if (chartType === 'bar') layout.barmode = stacked ? 'stack' : 'group';
+    }
+
+    return {
+      ...m.chart,
+      chart_type: chartType,
+      orientation: orient,
+      data: traces,
+      layout,
+    };
+  }
+
+  function renderSingleChart(m) {
+    if (!m.chart || !m.id) return;
+    const el = document.getElementById('plot-' + m.id);
+    if (!el) return;
+
+    const dark = isDark();
+    const fg = dark ? '#e2e8f0' : '#0f172a';
+    const muted = dark ? '#94a3b8' : '#475569';
+    const axisLine = dark ? '#475569' : '#94a3b8';
+    const gridColor = dark ? 'rgba(148,163,184,0.12)' : 'rgba(15,23,42,0.08)';
+    const ramp = dark ? IBCS_DARK_RAMP : IBCS_LIGHT_RAMP;
+
+    const data = JSON.parse(JSON.stringify(m.chart.data || []));
+    const isVariance = m.chart.semantic_mode === 'variance';
+    if (!isVariance) {
+      data.forEach((trace, idx) => {
+        const c = ramp[idx % ramp.length];
+        if (trace.type === 'pie') {
+          trace.marker = { ...(trace.marker || {}), colors: ramp };
+        } else if (trace.type === 'bar' || trace.mode === 'markers') {
+          trace.marker = { ...(trace.marker || {}), color: c };
+        } else if (trace.type === 'scatter') {
+          trace.line = { ...(trace.line || {}), color: c };
+          if (trace.marker) trace.marker.color = c;
+        }
+        if (trace.textfont) trace.textfont = { ...trace.textfont, color: fg };
+      });
+    }
+
+    const layout = JSON.parse(JSON.stringify(m.chart.layout || {}));
+    delete layout.title;
+    layout.autosize = true;
+    layout.dragmode = 'zoom';
+    layout.font = { color: fg, family: 'Inter, system-ui, sans-serif', size: 11.5 };
+    layout.margin = {
+      l: Math.max((layout.margin && layout.margin.l) || 56, 56),
+      r: Math.max((layout.margin && layout.margin.r) || 24, 24),
+      t: Math.max((layout.margin && layout.margin.t) || 20, data.length > 1 ? 36 : 16),
+      b: Math.max((layout.margin && layout.margin.b) || 64, 64),
+    };
+    layout.hoverlabel = {
+      bgcolor: dark ? '#0f172a' : '#ffffff',
+      bordercolor: dark ? '#475569' : '#cbd5e1',
+      font: { color: dark ? '#f8fafc' : '#0f172a', size: 12, family: 'Inter, system-ui, sans-serif' },
+      namelength: -1,
+    };
+    if (layout.xaxis) {
+      layout.xaxis.color = muted;
+      layout.xaxis.linecolor = axisLine;
+      layout.xaxis.zerolinecolor = axisLine;
+      if (layout.xaxis.gridcolor) layout.xaxis.gridcolor = gridColor;
+    }
+    if (layout.yaxis) {
+      layout.yaxis.color = muted;
+      layout.yaxis.linecolor = axisLine;
+      layout.yaxis.zerolinecolor = axisLine;
+      if (layout.yaxis.gridcolor) layout.yaxis.gridcolor = gridColor;
+    }
+
+    Plotly.newPlot(el, data, layout, {
+      responsive: true,
+      displayModeBar: false,
+      scrollZoom: false,
+      doubleClick: 'reset',
+      displaylogo: false,
     });
+  }
+
+  function plotAllCharts(messages) {
+    messages.forEach(m => renderSingleChart(m));
+  }
+
+  function switchChartVariant(mid, variant) {
+    const m = messagePayloadStore[mid];
+    if (!m) return;
+    m.chart = buildVariantFigure(m, variant);
+    renderSingleChart(m);
+  }
+
+  function zoomPlot(mid, factor) {
+    const el = document.getElementById('plot-' + mid);
+    if (!el || !el._fullLayout) return;
+    const fl = el._fullLayout;
+    const update = {};
+    ['xaxis', 'yaxis'].forEach(axName => {
+      const ax = fl[axName];
+      if (!ax || !Array.isArray(ax.range) || ax.range.length !== 2) return;
+      const [r0, r1] = ax.range;
+      if (ax.type === 'date') {
+        const t0 = new Date(r0).getTime();
+        const t1 = new Date(r1).getTime();
+        if (!Number.isFinite(t0) || !Number.isFinite(t1)) return;
+        const center = (t0 + t1) / 2;
+        const half = ((t1 - t0) / 2) * factor;
+        update[`${axName}.range`] = [new Date(center - half).toISOString(), new Date(center + half).toISOString()];
+      } else if (typeof r0 === 'number' && typeof r1 === 'number') {
+        const center = (r0 + r1) / 2;
+        const half = ((r1 - r0) / 2) * factor;
+        update[`${axName}.range`] = [center - half, center + half];
+      }
+    });
+    if (Object.keys(update).length) Plotly.relayout(el, update);
+  }
+
+  function resetPlot(mid) {
+    const el = document.getElementById('plot-' + mid);
+    if (!el) return;
+    Plotly.relayout(el, { 'xaxis.autorange': true, 'yaxis.autorange': true });
+  }
+
+  async function exportPlotPng(mid) {
+    const el = document.getElementById('plot-' + mid);
+    if (!el) return;
+    const m = messagePayloadStore[mid] || {};
+    const fname = ((m.chart && m.chart.title) || 'notableau-chart').toLowerCase().replace(/[^a-z0-9]+/g, '_') + '.png';
+    try {
+      const dataUrl = await Plotly.toImage(el, { format: 'png', width: 1280, height: 720, scale: 2 });
+      const a = document.createElement('a');
+      a.href = dataUrl;
+      a.download = fname;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+    } catch (err) {
+      console.error('PNG export failed:', err);
+    }
   }
 
   async function loadSessionMessages(sessionId) {
